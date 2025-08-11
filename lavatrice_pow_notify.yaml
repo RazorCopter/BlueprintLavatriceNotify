@@ -1,0 +1,118 @@
+blueprint:
+  name: Lavatrice POW - Notifica Fine Ciclo
+  description: >
+    Rileva l'avvio e la fine del ciclo di una lavatrice tramite un sensore POW,
+    stima il programma in base alla durata e invia una notifica (WhatsApp, mobile, ecc.).
+  domain: automation
+  input:
+    power_sensor:
+      name: Sensore di potenza
+      description: Sensore POW che misura la potenza istantanea (Watt)
+      selector:
+        entity:
+          domain: sensor
+          device_class: power
+    start_watt:
+      name: Soglia avvio (Watt)
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: W
+          mode: box
+    end_watt:
+      name: Soglia fine (Watt)
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 50
+          unit_of_measurement: W
+          mode: box
+    delay_on_min:
+      name: Minuti di stabilità sopra soglia per avvio
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 10
+          unit_of_measurement: min
+          mode: box
+    delay_off_min:
+      name: Minuti di stabilità sotto soglia per fine
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 15
+          unit_of_measurement: min
+          mode: box
+    notify_service:
+      name: Servizio di notifica
+      description: Esempio: notify.txtwhatsappgv
+      selector:
+        text:
+    message_template:
+      name: Template messaggio
+      description: Puoi usare variabili: {programma}, {durata}, {ora_start}, {ora_fine}
+      default: |
+        ✅ *Lavatrice terminata*
+
+• Programma stimato: *{programma}*
+• Durata: *{durata} min*
+• Inizio: {ora_start} — Fine: {ora_fine}
+      selector:
+        text:
+
+mode: single
+
+trigger:
+  - platform: state
+    entity_id: !input power_sensor
+
+variables:
+  start_watt: !input start_watt
+  end_watt: !input end_watt
+  delay_on: !input delay_on_min
+  delay_off: !input delay_off_min
+
+  programma: >
+    {% set d = (as_timestamp(now()) - as_timestamp(this.attributes.get('start_time', now()))) / 60 %}
+    {% if d < 30 %} Rapido 15–30'
+    {% elif d < 60 %} Breve 30–60'
+    {% elif d < 90 %} Sintetici 60–90'
+    {% elif 95 <= d < 115 %} Colorati ~105'
+    {% elif d < 160 %} Cotone 120–160'
+    {% elif d < 200 %} Cotone+ 160–200'
+    {% else %} Sconosciuto
+    {% endif %}
+
+condition: []
+
+action:
+  - choose:
+      - conditions: "{{ trigger.to_state.state|float(0) > start_watt }}"
+        sequence:
+          - delay:
+              minutes: !input delay_on_min
+          - variables:
+              start_time: "{{ now() }}"
+      - conditions: "{{ trigger.to_state.state|float(0) < end_watt }}"
+        sequence:
+          - delay:
+              minutes: !input delay_off_min
+          - variables:
+              end_time: "{{ now() }}"
+          - variables:
+              durata: "{{ ((as_timestamp(end_time) - as_timestamp(start_time)) / 60) | round(0) }}"
+              ora_start: "{{ as_datetime(start_time).strftime('%H:%M') }}"
+              ora_fine: "{{ as_datetime(end_time).strftime('%H:%M') }}"
+          - service: !input notify_service
+            data:
+              message: >
+                {{ (!input message_template)
+                  | replace('{programma}', programma)
+                  | replace('{durata}', durata|string)
+                  | replace('{ora_start}', ora_start)
+                  | replace('{ora_fine}', ora_fine) }}
